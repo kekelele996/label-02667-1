@@ -3,6 +3,7 @@
 import sys
 import csv
 import json
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -11,12 +12,13 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
     QTableWidget, QTableWidgetItem, QTextEdit, QTabWidget,
-    QFileDialog, QFrame, QHeaderView, QStatusBar, QMessageBox
+    QFileDialog, QFrame, QHeaderView, QStatusBar, QMessageBox,
+    QListWidget, QListWidgetItem, QSplitter
 )
 from PyQt6.QtCore import Qt
 
 from app.logger import log_info, log_error
-from app.config import load_config, save_config
+from app.config import load_config, save_config, load_query_history, save_query_history
 from app.database import DatabaseService
 from app.validators import validate_host, validate_port, validate_user, validate_sql, validate_json, is_dangerous_sql
 from app.styles import DARK_THEME
@@ -232,8 +234,47 @@ class ManagerWidget(QWidget):
         exec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         exec_btn.clicked.connect(self.execute_query)
         btn_row.addWidget(exec_btn)
+
+        clear_history_btn = QPushButton("清空历史")
+        clear_history_btn.setObjectName("dangerBtn")
+        clear_history_btn.setFixedSize(100, 44)
+        clear_history_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_history_btn.clicked.connect(self._clear_history)
+        btn_row.addWidget(clear_history_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+
+        history_header = QLabel("执行历史")
+        history_header.setObjectName("sectionLabel")
+        layout.addWidget(history_header)
+
+        self.history_list = QListWidget()
+        self.history_list.setFixedHeight(120)
+        self.history_list.setStyleSheet("""
+            QListWidget {
+                background-color: #18181b;
+                border: 1px solid #27272a;
+                border-radius: 8px;
+                padding: 4px;
+                outline: none;
+            }
+            QListWidget::item {
+                color: #a1a1aa;
+                padding: 6px 12px;
+                border-bottom: 1px solid #27272a;
+                font-size: 12px;
+            }
+            QListWidget::item:hover {
+                background-color: #27272a;
+                color: #e4e4e7;
+            }
+            QListWidget::item:selected {
+                background-color: #312e81;
+                color: #c4b5fd;
+            }
+        """)
+        self.history_list.itemDoubleClicked.connect(self._fill_from_history)
+        layout.addWidget(self.history_list)
 
         self.result_table = QTableWidget()
         self.result_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -242,6 +283,7 @@ class ManagerWidget(QWidget):
         self.result_table.setShowGrid(False)
         layout.addWidget(self.result_table, 1)
 
+        self._refresh_history()
         self.tabs.addTab(widget, "  查询  ")
 
     def _setup_import_tab(self):
@@ -367,6 +409,7 @@ class ManagerWidget(QWidget):
 
         try:
             rows, count = self.db.execute_query(sql, self.current_db)
+            self._add_to_history(sql)
             if rows:
                 cols = list(rows[0].keys())
                 self.result_table.setColumnCount(len(cols))
@@ -420,6 +463,33 @@ class ManagerWidget(QWidget):
                 show_success(self, "导出成功", f"已保存到\n{path}")
         except Exception as e:
             show_error(self, "导出失败", str(e))
+
+    def _add_to_history(self, sql: str):
+        history = load_query_history()
+        history = [h for h in history if h.get("sql") != sql]
+        history.append({"sql": sql, "time": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+        save_query_history(history)
+        self._refresh_history()
+
+    def _refresh_history(self):
+        self.history_list.clear()
+        for item in reversed(load_query_history()):
+            sql_text = item.get("sql", "")
+            timestamp = item.get("time", "")
+            display = f"{sql_text[:80]}{'…' if len(sql_text) > 80 else ''}  ·  {timestamp}"
+            list_item = QListWidgetItem(display)
+            list_item.setData(Qt.ItemDataRole.UserRole, sql_text)
+            list_item.setToolTip(sql_text)
+            self.history_list.addItem(list_item)
+
+    def _fill_from_history(self, item):
+        sql = item.data(Qt.ItemDataRole.UserRole)
+        if sql:
+            self.sql_input.setPlainText(sql)
+
+    def _clear_history(self):
+        save_query_history([])
+        self._refresh_history()
 
     def disconnect(self):
         self.db.disconnect()
