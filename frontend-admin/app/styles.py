@@ -303,4 +303,24 @@ QMessageBox QLabel {
 QMessageBox QPushButton {
     min-width: 80px;
 }
+
+QFrame#historyPanel {
+    background-color: #18181b;
+    border: 1px solid #27272a;
+    border-radius: 12px;
+}
+
+QPushButton#textBtn {
+    background-color: transparent;
+    color: #71717a;
+    border: none;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+QPushButton#textBtn:hover {
+    background-color: #27272a;
+    color: #e4e4e7;
+}
 """
