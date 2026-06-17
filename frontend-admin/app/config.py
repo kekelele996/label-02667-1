@@ -13,8 +13,11 @@ DEFAULT_CONFIG = {
     "port": 3306,
     "user": "root",
     "password": "",
-    "last_database": ""
+    "last_database": "",
+    "query_history": []
 }
+
+MAX_HISTORY_SIZE = 20
 
 
 def _get_or_create_key() -> bytes:
@@ -67,9 +70,10 @@ def load_config() -> dict:
 
 
 def save_config(config: dict):
-    """保存配置（密码加密存储）"""
+    """保存配置（密码加密存储，保留已有配置项）"""
     try:
-        save_data = config.copy()
+        existing = load_config()
+        save_data = {**existing, **config}
         # 加密密码
         if "password" in save_data and save_data["password"]:
             save_data["password"] = _encrypt(save_data["password"])
@@ -78,3 +82,29 @@ def save_config(config: dict):
         CONFIG_FILE.chmod(0o600)
     except Exception:
         pass
+
+
+def add_query_history(sql: str):
+    """添加查询历史记录"""
+    if not sql or not sql.strip():
+        return
+    config = load_config()
+    history = config.get("query_history", [])
+    history.insert(0, sql.strip())
+    history = list(dict.fromkeys(history))
+    history = history[:MAX_HISTORY_SIZE]
+    config["query_history"] = history
+    save_config(config)
+
+
+def get_query_history() -> list:
+    """获取查询历史记录"""
+    config = load_config()
+    return config.get("query_history", [])
+
+
+def clear_query_history():
+    """清空查询历史记录"""
+    config = load_config()
+    config["query_history"] = []
+    save_config(config)

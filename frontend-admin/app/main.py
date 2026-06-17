@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 
 from app.logger import log_info, log_error
-from app.config import load_config, save_config
+from app.config import load_config, save_config, add_query_history, get_query_history, clear_query_history
 from app.database import DatabaseService
 from app.validators import validate_host, validate_port, validate_user, validate_sql, validate_json, is_dangerous_sql
 from app.styles import DARK_THEME
@@ -221,10 +221,20 @@ class ManagerWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
 
+        input_row = QHBoxLayout()
+        input_row.setSpacing(16)
+
+        left_panel = QVBoxLayout()
+        left_panel.setSpacing(8)
+
+        input_label = QLabel("SQL 语句")
+        input_label.setObjectName("sectionLabel")
+        left_panel.addWidget(input_label)
+
         self.sql_input = QTextEdit()
         self.sql_input.setPlaceholderText("输入 SQL 查询语句...\n\n例如:\nSELECT * FROM users;\nSELECT name, price FROM products WHERE stock > 50;")
         self.sql_input.setFixedHeight(160)
-        layout.addWidget(self.sql_input)
+        left_panel.addWidget(self.sql_input)
 
         btn_row = QHBoxLayout()
         exec_btn = QPushButton("执行查询")
@@ -233,7 +243,89 @@ class ManagerWidget(QWidget):
         exec_btn.clicked.connect(self.execute_query)
         btn_row.addWidget(exec_btn)
         btn_row.addStretch()
-        layout.addLayout(btn_row)
+        left_panel.addLayout(btn_row)
+
+        input_row.addLayout(left_panel, 2)
+
+        right_panel = QVBoxLayout()
+        right_panel.setSpacing(8)
+
+        history_header = QHBoxLayout()
+        history_label = QLabel("历史记录")
+        history_label.setObjectName("sectionLabel")
+        history_header.addWidget(history_label)
+        history_header.addStretch()
+
+        clear_btn = QPushButton("清空")
+        clear_btn.setFixedSize(60, 28)
+        clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_btn.setStyleSheet("""
+            QPushButton {
+                background-color: transparent;
+                color: #71717a;
+                border: 1px solid #3f3f46;
+                border-radius: 6px;
+                padding: 4px 12px;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton:hover {
+                color: #f43f5e;
+                border-color: #f43f5e;
+                background-color: rgba(244, 63, 94, 0.1);
+            }
+        """)
+        clear_btn.clicked.connect(self.clear_history)
+        history_header.addWidget(clear_btn)
+        right_panel.addLayout(history_header)
+
+        self.history_list = QTreeWidget()
+        self.history_list.setHeaderHidden(True)
+        self.history_list.setIndentation(0)
+        self.history_list.setRootIsDecorated(False)
+        self.history_list.setStyleSheet("""
+            QTreeWidget {
+                background-color: #18181b;
+                border: 1px solid #27272a;
+                border-radius: 8px;
+                outline: none;
+            }
+            QTreeWidget::item {
+                background-color: transparent;
+                padding: 8px 12px;
+                margin: 2px 4px;
+                border-radius: 6px;
+                color: #a1a1aa;
+                font-size: 12px;
+            }
+            QTreeWidget::item:hover {
+                background-color: #27272a;
+                color: #e4e4e7;
+            }
+            QTreeWidget::item:selected {
+                background-color: rgba(139, 92, 246, 0.2);
+                color: #c4b5fd;
+            }
+            QScrollBar:vertical {
+                background-color: #18181b;
+                width: 6px;
+                border-radius: 3px;
+                margin: 2px;
+            }
+            QScrollBar::handle:vertical {
+                background-color: #3f3f46;
+                border-radius: 3px;
+                min-height: 20px;
+            }
+            QScrollBar::handle:vertical:hover {
+                background-color: #52525b;
+            }
+        """)
+        self.history_list.itemClicked.connect(self.on_history_click)
+        right_panel.addWidget(self.history_list)
+
+        input_row.addLayout(right_panel, 1)
+        layout.addLayout(input_row)
 
         self.result_table = QTableWidget()
         self.result_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -243,6 +335,7 @@ class ManagerWidget(QWidget):
         layout.addWidget(self.result_table, 1)
 
         self.tabs.addTab(widget, "  查询  ")
+        self._load_history()
 
     def _setup_import_tab(self):
         widget = QWidget()
@@ -343,6 +436,39 @@ class ManagerWidget(QWidget):
             log_error(f"加载表结构失败: {e}")
             show_error(self, "加载失败", str(e))
 
+    def _load_history(self):
+        self.history_list.clear()
+        history = get_query_history()
+        for sql in history:
+            display = sql.replace("\n", " ").strip()
+            if len(display) > 60:
+                display = display[:57] + "..."
+            item = QTreeWidgetItem([display])
+            item.setData(0, Qt.ItemDataRole.UserRole, sql)
+            item.setToolTip(0, sql)
+            self.history_list.addTopLevelItem(item)
+
+    def _refresh_history(self):
+        self._load_history()
+
+    def on_history_click(self, item):
+        sql = item.data(0, Qt.ItemDataRole.UserRole)
+        if sql:
+            self.sql_input.setPlainText(sql)
+
+    def clear_history(self):
+        if self.history_list.topLevelItemCount() == 0:
+            return
+        reply = QMessageBox.question(
+            self, "确认清空",
+            "确定要清空所有历史记录吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            clear_query_history()
+            self._load_history()
+
     def execute_query(self):
         if not self.current_db:
             show_warning(self, "提示", "请先选择数据库")
@@ -367,6 +493,8 @@ class ManagerWidget(QWidget):
 
         try:
             rows, count = self.db.execute_query(sql, self.current_db)
+            add_query_history(sql)
+            self._load_history()
             if rows:
                 cols = list(rows[0].keys())
                 self.result_table.setColumnCount(len(cols))
