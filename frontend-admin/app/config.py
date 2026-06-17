@@ -13,8 +13,11 @@ DEFAULT_CONFIG = {
     "port": 3306,
     "user": "root",
     "password": "",
-    "last_database": ""
+    "last_database": "",
+    "query_history": []
 }
+
+MAX_HISTORY_SIZE = 20
 
 
 def _get_or_create_key() -> bytes:
@@ -78,3 +81,25 @@ def save_config(config: dict):
         CONFIG_FILE.chmod(0o600)
     except Exception:
         pass
+
+
+def load_query_history() -> list:
+    """加载查询历史记录"""
+    config = load_config()
+    return config.get("query_history", [])
+
+
+def add_query_history(sql: str):
+    """添加一条查询历史记录，重复的移到最前，超过上限则删除最旧的"""
+    if not sql or not sql.strip():
+        return
+    sql = sql.strip()
+    config = load_config()
+    history = config.get("query_history", [])
+    if sql in history:
+        history.remove(sql)
+    history.insert(0, sql)
+    if len(history) > MAX_HISTORY_SIZE:
+        history = history[:MAX_HISTORY_SIZE]
+    config["query_history"] = history
+    save_config(config)

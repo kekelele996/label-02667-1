@@ -11,12 +11,13 @@ from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QTreeWidget, QTreeWidgetItem,
     QTableWidget, QTableWidgetItem, QTextEdit, QTabWidget,
-    QFileDialog, QFrame, QHeaderView, QStatusBar, QMessageBox
+    QFileDialog, QFrame, QHeaderView, QStatusBar, QMessageBox,
+    QListWidget, QListWidgetItem
 )
 from PyQt6.QtCore import Qt
 
 from app.logger import log_info, log_error
-from app.config import load_config, save_config
+from app.config import load_config, save_config, load_query_history, add_query_history
 from app.database import DatabaseService
 from app.validators import validate_host, validate_port, validate_user, validate_sql, validate_json, is_dangerous_sql
 from app.styles import DARK_THEME
@@ -107,7 +108,14 @@ class LoginWidget(QWidget):
 
         try:
             self.db_service.connect(host.strip(), int(port), user.strip(), password)
-            save_config({"host": host.strip(), "port": int(port), "user": user.strip(), "password": password})
+            config = load_config()
+            config.update({
+                "host": host.strip(),
+                "port": int(port),
+                "user": user.strip(),
+                "password": password
+            })
+            save_config(config)
             self.on_connect(self.db_service)
         except Exception as e:
             log_error(f"连接失败: {e}")
@@ -124,6 +132,7 @@ class ManagerWidget(QWidget):
         self.current_table = None
         self.init_ui()
         self.load_databases()
+        self.refresh_history_list()
 
     def init_ui(self):
         layout = QHBoxLayout()
@@ -234,6 +243,37 @@ class ManagerWidget(QWidget):
         btn_row.addWidget(exec_btn)
         btn_row.addStretch()
         layout.addLayout(btn_row)
+
+        history_label = QLabel("历史记录")
+        history_label.setObjectName("sectionLabel")
+        layout.addWidget(history_label)
+
+        self.history_list = QListWidget()
+        self.history_list.setFixedHeight(140)
+        self.history_list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.history_list.itemDoubleClicked.connect(self.fill_history_to_editor)
+        self.history_list.setStyleSheet("""
+            QListWidget { background-color: #18181b; border: 1px solid #27272a; border-radius: 8px; padding: 4px; }
+            QListWidget::item { padding: 8px 12px; border-radius: 6px; color: #a1a1aa; }
+            QListWidget::item:hover { background-color: #27272a; color: #e4e4e7; }
+            QListWidget::item:selected { background-color: #8b5cf6; color: white; }
+        """)
+        layout.addWidget(self.history_list)
+
+        history_btn_row = QHBoxLayout()
+        fill_btn = QPushButton("回填到编辑器")
+        fill_btn.setFixedSize(140, 36)
+        fill_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        fill_btn.clicked.connect(self.fill_history_to_editor)
+        history_btn_row.addWidget(fill_btn)
+        clear_btn = QPushButton("清空历史")
+        clear_btn.setFixedSize(120, 36)
+        clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear_btn.setObjectName("dangerBtn")
+        clear_btn.clicked.connect(self.clear_query_history)
+        history_btn_row.addWidget(clear_btn)
+        history_btn_row.addStretch()
+        layout.addLayout(history_btn_row)
 
         self.result_table = QTableWidget()
         self.result_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -367,6 +407,8 @@ class ManagerWidget(QWidget):
 
         try:
             rows, count = self.db.execute_query(sql, self.current_db)
+            add_query_history(sql)
+            self.refresh_history_list()
             if rows:
                 cols = list(rows[0].keys())
                 self.result_table.setColumnCount(len(cols))
@@ -385,6 +427,34 @@ class ManagerWidget(QWidget):
         except Exception as e:
             log_error(str(e))
             show_error(self, "执行错误", str(e))
+
+    def refresh_history_list(self):
+        self.history_list.clear()
+        history = load_query_history()
+        for sql in history:
+            display = sql if len(sql) <= 80 else sql[:77] + "..."
+            item = QListWidgetItem(display)
+            item.setData(Qt.ItemDataRole.UserRole, sql)
+            item.setToolTip(sql)
+            self.history_list.addItem(item)
+
+    def fill_history_to_editor(self):
+        item = self.history_list.currentItem()
+        if item:
+            sql = item.data(Qt.ItemDataRole.UserRole)
+            self.sql_input.setPlainText(sql)
+
+    def clear_query_history(self):
+        reply = QMessageBox.question(
+            self, "确认", "确定要清空所有历史记录吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            config = load_config()
+            config["query_history"] = []
+            save_config(config)
+            self.refresh_history_list()
 
     def import_data(self):
         if not self.current_table:
